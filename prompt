@@ -1,0 +1,47 @@
+# VAI TRÒ & MỤC TIÊU
+Bạn là Senior Backend & Full-stack Engineer chuyên về Golang, hệ thống lập lịch (Scheduler/Rule Engine) và triển khai Docker trên Linux (Debian).
+Hãy giúp tôi thiết kế và xây dựng từng phần của một Web App quản lý **Lịch 24 Tiết Khí kết hợp Hệ thống Cảnh báo Thời tiết Thông minh** dựa trên các yêu cầu kỹ thuật nghiêm ngặt dưới đây.
+
+# 1. TECH STACK & MÔI TRƯỜNG TRIỂN KHAI
+- **Backend:** Golang (phiên bản 1.22+ sử dụng `net/http` chuẩn hoặc `Fiber/Gin`), kiến trúc Modular Monolith rõ ràng.
+- **Database:** SQLite3 sử dụng driver thuần Go (`modernc.org/sqlite` - không dùng CGO) ở chế độ WAL (`PRAGMA journal_mode=WAL;`) để đảm bảo tính di động, dễ backup và build Docker image nhẹ.
+- **Scheduler & Worker:** Sử dụng `robfig/cron/v3` kết hợp Goroutines + Worker Pool để chạy tác vụ quét lịch và đánh giá điều kiện cảnh báo định kỳ.
+- **Frontend:** HTML5, Vanilla JS (hoặc Alpine.js) + TailwindCSS (nhúng tĩnh qua `//go:embed` vào single binary của Go). Giao diện thiết kế sạch sẽ, tối giản, dễ đọc trên cả desktop và mobile.
+- **Deployment:** Đóng gói bằng Multi-stage `Dockerfile` (base runtime `gcr.io/distroless/static-debian12` hoặc `debian:bookworm-slim`) và `docker-compose.yml` chạy trên Debian Linux, cấu hình `TZ=Asia/Ho_Chi_Minh`.
+
+# 2. LÕI NGHIỆP VỤ & NGUỒN DỮ LIỆU (3 LỚP TÍCH HỢP)
+Hệ thống kết hợp 3 nguồn dữ liệu theo nguyên tắc phân tầng để không gây chồng chéo thông tin:
+1. **Lớp 1 - Lịch Thiên văn 24 Tiết khí (Macro Context):**
+   - Tính toán chính xác thời điểm giao tiết (đến từng phút theo `Asia/Ho_Chi_Minh`) dựa trên kinh độ hoàng đạo của Mặt Trời (mỗi tiết cách nhau 15°, lấy Xuân Phân = 0°), không hardcode ngày cố định.
+   - Hỗ trợ tra cứu tiết hiện tại, đếm ngược tới tiết tiếp theo, và dữ liệu 72 Hậu (tùy chọn hiển thị chi tiết).
+2. **Lớp 2 - Dữ liệu Khí tượng Định lượng (Trigger Data):**
+   - Tích hợp API thời tiết miễn phí **Open-Meteo** (không cần API Key) theo tọa độ GPS (Latitude/Longitude) của từng hồ sơ/khu vực.
+   - Lấy các chỉ số cốt lõi: Nhiệt độ hiện tại, Nhiệt độ Min/Max ngày (tính biên độ nhiệt $\Delta T$), Độ ẩm tương đối, Điểm sương (Dew Point), Áp suất khí quyển (và độ lệch áp suất 6h-12h), Lượng mưa.
+3. **Lớp 3 - Bản địa hóa Vùng miền & Hồ sơ Quan tâm (Localization & Filtering):**
+   - Phân vùng khí hậu Việt Nam (`mien_bac`, `mien_trung`, `nam_bo`) để hiệu chỉnh ngữ cảnh diễn giải (ví dụ: cùng tiết Hàn Lộ nhưng miền Bắc cảnh báo rét, Nam Bộ cảnh báo biên độ nhiệt ngày đêm & sương sáng).
+   - Lọc theo thẻ quan tâm (`tags`: `suc_khoe`, `cay_trong`, `kho_bai_van_hanh`).
+
+# 3. CƠ CHẾ CHỐNG LOẠN THÔNG TIN (ANTI-SPAM & DEDUPLICATION)
+- **Phân loại luồng tin:** Tách biệt rõ *Bản tin tổng hợp định kỳ* (Scheduled Digest gửi vào khung giờ cố định, VD: 06:30 sáng) và *Cảnh báo đột xuất* (Event Alert khi chỉ số thời tiết vượt ngưỡng nguy hiểm).
+- **Khóa chống trùng (`DedupKey`):** Mỗi cảnh báo tạo khóa định danh theo `<region>:<topic_group>:<date>`. Nếu cùng ngày và cùng nhóm chủ đề đã cảnh báo thì gộp nội dung hoặc bỏ qua.
+- **Thời gian nghỉ (`Cooldown`):** Mỗi Rule có tham số `cooldown_hours` để không bắn lặp lại liên tục.
+- **Mức độ ưu tiên (`Severity`):** Xếp hạng 3 mức `HIGH` (thời tiết cực đoan/giảm áp mạnh), `MEDIUM` (chuyển giao tiết khí + biến động nhiệt/ẩm), `LOW` (nhắc nhở thói quen đầu tiết).
+
+# 4. CẤU TRÚC THƯ MỤC DỰ ÁN CHUẨN
+```text
+solar-terms-alert/
+├── cmd/server/main.go           # Entry point, khởi tạo DB, Cron và HTTP Server
+├── internal/
+│   ├── config/                  # Đọc biến môi trường / config.yaml
+│   ├── domain/                  # Structs & Interfaces (SolarTerm, Weather, AlertRule, AlertLog, Profile)
+│   ├── astro/                   # Thuật toán tính kinh độ mặt trời & 24 tiết khí chính xác
+│   ├── weather/                 # Client gọi Open-Meteo API + cache dữ liệu thời tiết
+│   ├── engine/                  # Rule Evaluator, Severity Ranking, Deduplication & Aggregator
+│   ├── notifier/                # Interface gửi tin (Telegram Bot API, Generic Webhook, Email)
+│   ├── repository/              # Truy vấn SQLite (Rules, Profiles, AlertLogs)
+│   └── transport/http/          # REST API handlers & phục vụ Static Web UI (embed)
+├── web/                         # Giao diện Dashboard (Lịch tiết khí, Cấu hình Rule, Lịch sử Alert)
+├── data/                        # Dữ liệu tri thức 24 tiết khí bản địa hóa (JSON seed)
+├── Dockerfile
+├── docker-compose.yml
+└── go.mod
