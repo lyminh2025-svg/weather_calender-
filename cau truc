@@ -1,27 +1,192 @@
-. Chia nhỏ đơn vị code theo từng "gói gọn" (Atomic Deliverables)
-
-    Thay vì viết cả một phiên bản (ví dụ toàn bộ V1.0) trong một lần trả lời dài dễ khó rà soát, mỗi bước triển khai chỉ nên tập trung vào 1 nhóm tệp có liên quan trực tiếp (ví dụ: Bước A: go.mod + config + logger, Bước B: SQLite + 0001_init.up.sql).
-
-    Mỗi file đưa ra phải là code hoàn chỉnh, biên dịch được ngay, không viết tắt kiểu // TODO: implement later ở những phần thuộc phạm vi bước đó.
-
-2. Chốt chuẩn giao tiếp & định danh dùng chung ngay từ đầu
-
-Để các tầng domain, application, sqlite, http khớp nhau 100% mà không phải sửa chéo:
-
-    Quy ước thời gian: Mọi tính toán lưu trữ nội bộ dùng time.Time chuẩn UTC hoặc múi giờ Asia/Ho_Chi_Minh (UTC+7) thống nhất qua clock.Clock, hiển thị ra ngoài theo định dạng ISO-8601 / giờ Việt Nam rõ ràng.
-
-    Quy ước định danh: Dùng kiểu string (UUID hoặc slug cố định như "default" ở V1.0) cho profile_id và location_id để dễ đọc trong log, YAML và database.
-
-3. Kèm lệnh kiểm tra nhanh sau mỗi bước code
-
-    Sau khi viết xong code của một bước, tôi sẽ kèm theo 1–2 câu lệnh kiểm chứng thực tế trên Debian (như go test ./..., go build ./..., hoặc lệnh kiểm tra SQLite/Docker) để bạn chạy thử ngay, đảm bảo nền móng xanh sạch trước khi chồng tầng tiếp theo lên.
-
-4. Giữ một "Bảng trạng thái dự án" ngắn gọn cuối mỗi bước
-
-    Đúng theo quy tắc số 2 của bạn, cuối mỗi bước tôi sẽ cập nhật ngắn gọn 3 mục:
-
-        Đã hoàn thành trong dự án (liệt kê các module/file đã xong).
-
-        Trạng thái hiện tại (đang ở V1.x – bước nào).
-
-        Đề xuất bước tiếp theo (cần làm gì và xin xác nhận của bạn).
+solar-terms-weather/
+│
+├── cmd/
+│   └── server/
+│       └── main.go                  # wiring (DI), khởi động app, graceful shutdown
+│
+├── internal/
+│   │
+│   ├── domain/                      # Thuần logic, KHÔNG import infrastructure
+│   │   ├── solar/
+│   │   │   ├── term.go              # 24 tiết khí (entity)
+│   │   │   ├── calculator.go        # ★ thuật toán kinh độ Mặt Trời (Meeus)
+│   │   │   ├── hau.go               # ★ 72 hậu (3 hậu / tiết khí)
+│   │   │   ├── calendar.go          # lịch tiết khí theo năm, quy ước UTC+7
+│   │   │   ├── repository.go        # ★ interface repository
+│   │   │   └── calculator_test.go
+│   │   ├── weather/
+│   │   │   ├── observation.go       # dữ liệu hiện tại
+│   │   │   ├── forecast.go          # dự báo theo giờ
+│   │   │   ├── freshness.go         # ★ chất lượng / độ mới / trạng thái stale
+│   │   │   ├── provider.go          # ★ interface nguồn dữ liệu (Open-Meteo chỉ là 1 impl)
+│   │   │   └── repository.go        # ★
+│   │   ├── rule/                    # ★ tách riêng khỏi alert
+│   │   │   ├── rule.go              # định nghĩa rule, severity HIGH/MEDIUM/LOW
+│   │   │   ├── condition.go         # AND / OR / so sánh
+│   │   │   ├── evaluator.go         # đánh giá rule với ngữ cảnh
+│   │   │   ├── loader.go            # nạp rule (YAML hoặc DB)
+│   │   │   ├── repository.go
+│   │   │   └── evaluator_test.go
+│   │   ├── alert/
+│   │   │   ├── alert.go             # entity + trạng thái (active/resolved/acked)
+│   │   │   ├── dedup.go             # deduplication
+│   │   │   ├── cooldown.go
+│   │   │   ├── policy.go            # ★ quiet hours, chặn voice khi dữ liệu stale
+│   │   │   └── repository.go        # ★
+│   │   ├── voice/
+│   │   │   ├── message.go
+│   │   │   ├── queue.go             # hàng đợi + ưu tiên
+│   │   │   ├── synthesizer.go       # ★ interface TTS (Piper impl)
+│   │   │   ├── player.go            # ★ interface phát (ALSA impl)
+│   │   │   ├── playback_log.go
+│   │   │   └── repository.go
+│   │   ├── notification/            # ★ thông báo chung (text + voice)
+│   │   │   ├── notifier.go          # interface Notifier
+│   │   │   ├── digest.go            # entity Daily Digest
+│   │   │   ├── schedule.go          # lịch thông báo
+│   │   │   └── repository.go
+│   │   ├── knowledge/               # ★ trung tâm kiến thức
+│   │   │   ├── plant_care.go        # quy tắc chăm sóc cây theo tiết khí
+│   │   │   ├── region.go            # nội dung theo vùng miền
+│   │   │   └── repository.go
+│   │   └── profile/
+│   │       ├── profile.go           # hồ sơ người dùng
+│   │       ├── location.go          # địa điểm / khu vực
+│   │       └── repository.go
+│   │
+│   ├── application/                 # Use case, điều phối domain
+│   │   ├── solar_service.go
+│   │   ├── weather_service.go       # gồm fallback cache + đánh dấu stale
+│   │   ├── rule_service.go          # ★
+│   │   ├── alert_service.go
+│   │   ├── notification_service.go  # ★ gộp text + voice, quiet hours
+│   │   ├── digest_service.go
+│   │   ├── voice_service.go
+│   │   ├── knowledge_service.go     # ★
+│   │   └── profile_service.go       # ★
+│   │
+│   ├── infrastructure/              # Cài đặt cụ thể
+│   │   ├── database/
+│   │   │   └── sqlite/              # ★ implementation của mọi repository
+│   │   │       ├── db.go            # mở kết nối, WAL, pragma
+│   │   │       ├── solar_repo.go
+│   │   │       ├── weather_repo.go
+│   │   │       ├── rule_repo.go
+│   │   │       ├── alert_repo.go
+│   │   │       ├── voice_repo.go
+│   │   │       ├── notification_repo.go
+│   │   │       ├── knowledge_repo.go
+│   │   │       ├── profile_repo.go
+│   │   │       ├── backup.go        # ★ backup SQLite
+│   │   │       └── retention.go     # ★ dọn dữ liệu cũ
+│   │   ├── openmeteo/
+│   │   │   ├── client.go
+│   │   │   └── mapper.go
+│   │   ├── piper/
+│   │   │   └── synthesizer.go
+│   │   ├── alsa/
+│   │   │   ├── player.go
+│   │   │   └── device.go            # ★ nhận diện / kiểm tra loa USB
+│   │   ├── notifier/                # ★
+│   │   │   ├── telegram/
+│   │   │   │   └── notifier.go
+│   │   │   └── multi.go             # gửi nhiều kênh (mở rộng Zalo/email sau)
+│   │   └── logging/                 # ★ cấu hình slog thống nhất
+│   │       └── logger.go
+│   │
+│   ├── clock/                       # ★ interface thời gian (real + fake cho test)
+│   │   ├── clock.go
+│   │   └── fake.go
+│   │
+│   ├── scheduler/
+│   │   ├── scheduler.go
+│   │   ├── weather_job.go
+│   │   ├── solar_job.go
+│   │   ├── digest_job.go
+│   │   └── maintenance_job.go       # ★ backup + retention
+│   │
+│   ├── worker/
+│   │   ├── alert_worker.go
+│   │   ├── voice_worker.go
+│   │   └── notification_worker.go   # ★
+│   │
+│   ├── transport/
+│   │   └── http/
+│   │       ├── router.go
+│   │       ├── handlers/
+│   │       │   ├── dashboard.go
+│   │       │   ├── solar.go
+│   │       │   ├── weather.go
+│   │       │   ├── alert.go
+│   │       │   ├── rule.go          # ★ sửa rule qua web UI (nếu chọn lưu DB)
+│   │       │   ├── voice.go
+│   │       │   ├── profile.go
+│   │       │   └── health.go        # ★ /healthz, /readyz
+│   │       └── middleware/
+│   │           ├── logging.go
+│   │           ├── recover.go
+│   │           └── auth.go          # ★ nếu mở ra ngoài LAN
+│   │
+│   └── config/
+│       ├── config.go
+│       └── validate.go              # ★ kiểm tra cấu hình khi khởi động
+│
+├── web/
+│   ├── templates/
+│   │   ├── layouts/
+│   │   ├── pages/
+│   │   └── partials/
+│   ├── static/
+│   │   ├── css/
+│   │   ├── js/
+│   │   └── images/
+│   └── embed.go
+│
+├── migrations/                      # ★ đặt sẵn profile_id / location_id từ đầu
+│   ├── 0001_init.up.sql
+│   ├── 0001_init.down.sql
+│   └── ...
+│
+├── configs/                         # ★ gom cấu hình
+│   ├── config.yaml
+│   └── rules/                       # ★ rule mặc định dạng YAML
+│       ├── heat.yaml
+│       ├── rain.yaml
+│       └── plant_care.yaml
+│
+├── data/                            # dữ liệu runtime (mount volume, không commit)
+│   ├── db/
+│   ├── backup/                      # ★
+│   └── voice/
+│       ├── models/                  # model Piper (.onnx)
+│       └── cache/                   # ★ WAV đã tạo
+│
+├── testdata/                        # ★ dữ liệu chuẩn để đối chiếu
+│   ├── solar_terms_reference.json   # mốc tiết khí chuẩn (HKO / lịch Việt)
+│   └── openmeteo_sample.json
+│
+├── tests/
+│   ├── integration/
+│   └── e2e/
+│
+├── scripts/                         # ★
+│   ├── spike_piper_alsa.sh          # thử nhanh Piper → loa USB trong container
+│   └── backup.sh
+│
+├── docs/                            # ★
+│   └── conventions.md               # quy ước tiết khí, múi giờ UTC+7, format rule
+│
+├── .gitignore                       # ★
+├── Dockerfile
+├── docker-compose.yml               # có map /dev/snd + group audio
+├── Makefile                         # ★ build, test, migrate, lint
+├── go.mod
+└── README.mdBản	Nội dung
+V1.0 Foundation	Khởi tạo Go, SQLite + migrations (có profile_id/location_id), config + validate, Docker Compose, logging, health check, Web UI cơ bản, hồ sơ địa điểm. Spike Piper + ALSA trong Docker.
+V1.1 Solar Terms	24 tiết khí, thời điểm chuyển tiết, lịch theo năm, giờ Việt Nam, 72 hậu, kiểm thử với testdata/. Chốt quy ước UTC+7 trong docs/conventions.md.
+V1.2 Weather	Open-Meteo, dữ liệu hiện tại, dự báo theo giờ, theo dõi độ mới, fallback cache + đánh dấu stale.
+V1.3 Rule & Alert	Rule AND/OR, HIGH/MEDIUM/LOW, dedup, cooldown, lịch sử và trạng thái. Kèm Telegram notifier tối giản để kiểm tra từ xa.
+V1.4 Voice	Piper TTS, WAV tiếng Việt, ALSA player, nhận diện loa USB, voice queue + ưu tiên, retry, playback logs, chỉnh giọng và âm lượng. Không phát voice khi dữ liệu stale.
+V1.5 Notification & Digest	Hoàn thiện Telegram, Daily Digest, lịch thông báo, text + voice, Quiet Hours, chống trùng. Backup + retention.
+V1.6 Dashboard & Knowledge	Dashboard, lịch tiết khí trực quan, trung tâm cảnh báo, quy tắc chăm sóc cây, nội dung vùng miền, sửa rule qua web UI.
+V2.0 Multi-profile	Nhiều địa điểm, nhiều hồ sơ, nhiều bộ rule, phân tích dữ liệu lịch sử, cá nhân hóa thông báo, nhiều thiết bị âm thanh. bạn nghĩ sao về cấu trúc này
