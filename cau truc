@@ -1,0 +1,27 @@
+. Chia nhỏ đơn vị code theo từng "gói gọn" (Atomic Deliverables)
+
+    Thay vì viết cả một phiên bản (ví dụ toàn bộ V1.0) trong một lần trả lời dài dễ khó rà soát, mỗi bước triển khai chỉ nên tập trung vào 1 nhóm tệp có liên quan trực tiếp (ví dụ: Bước A: go.mod + config + logger, Bước B: SQLite + 0001_init.up.sql).
+
+    Mỗi file đưa ra phải là code hoàn chỉnh, biên dịch được ngay, không viết tắt kiểu // TODO: implement later ở những phần thuộc phạm vi bước đó.
+
+2. Chốt chuẩn giao tiếp & định danh dùng chung ngay từ đầu
+
+Để các tầng domain, application, sqlite, http khớp nhau 100% mà không phải sửa chéo:
+
+    Quy ước thời gian: Mọi tính toán lưu trữ nội bộ dùng time.Time chuẩn UTC hoặc múi giờ Asia/Ho_Chi_Minh (UTC+7) thống nhất qua clock.Clock, hiển thị ra ngoài theo định dạng ISO-8601 / giờ Việt Nam rõ ràng.
+
+    Quy ước định danh: Dùng kiểu string (UUID hoặc slug cố định như "default" ở V1.0) cho profile_id và location_id để dễ đọc trong log, YAML và database.
+
+3. Kèm lệnh kiểm tra nhanh sau mỗi bước code
+
+    Sau khi viết xong code của một bước, tôi sẽ kèm theo 1–2 câu lệnh kiểm chứng thực tế trên Debian (như go test ./..., go build ./..., hoặc lệnh kiểm tra SQLite/Docker) để bạn chạy thử ngay, đảm bảo nền móng xanh sạch trước khi chồng tầng tiếp theo lên.
+
+4. Giữ một "Bảng trạng thái dự án" ngắn gọn cuối mỗi bước
+
+    Đúng theo quy tắc số 2 của bạn, cuối mỗi bước tôi sẽ cập nhật ngắn gọn 3 mục:
+
+        Đã hoàn thành trong dự án (liệt kê các module/file đã xong).
+
+        Trạng thái hiện tại (đang ở V1.x – bước nào).
+
+        Đề xuất bước tiếp theo (cần làm gì và xin xác nhận của bạn).
